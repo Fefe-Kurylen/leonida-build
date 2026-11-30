@@ -1,0 +1,26 @@
+name: Shasha Windows
+on:
+  workflow_dispatch:
+  push:
+    paths: [trigger-shasha-win.txt]
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Fefe-Kurylen/Shasha
+          token: ${{ secrets.SHASHA_TOKEN }}
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Construire l'installateur
+        shell: bash
+        run: |
+          cd windows
+          cp -r ../src app
+          npm ci
+          npx electron-builder --win --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Shasha-Windows
+          path: windows/dist/Shasha-Setup-*.exe
