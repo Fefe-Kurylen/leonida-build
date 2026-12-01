@@ -97,6 +97,9 @@ jobs:
           gem install bundler --silent
           bundle install --quiet
 
+      - name: Vider le cache Swift Package Manager (évite « already exists in file system »)
+        run: rm -rf ~/Library/Caches/org.swift.swiftpm ~/Library/Developer/Xcode/DerivedData/* || true
+
       - name: TestFlight / App Store
         working-directory: ios/App
         run: |
