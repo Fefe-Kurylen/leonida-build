@@ -98,7 +98,9 @@ jobs:
           bundle install --quiet
 
       - name: Vider le cache Swift Package Manager (évite « already exists in file system »)
-        run: rm -rf ~/Library/Caches/org.swift.swiftpm ~/Library/Developer/Xcode/DerivedData/* || true
+        run: |
+          rm -rf ~/Library/Caches/org.swift.swiftpm ~/Library/Developer/Xcode/DerivedData/* || true
+          cd ios/App && for i in 1 2 3; do xcodebuild -resolvePackageDependencies -project App.xcodeproj -scheme App && break; sleep 10; done
 
       - name: TestFlight / App Store
         working-directory: ios/App
@@ -113,6 +115,8 @@ jobs:
           APP_STORE_CONNECT_KEY_CONTENT: ${{ secrets.APP_STORE_CONNECT_KEY_CONTENT }}
           SUBMIT: ${{ github.event.inputs.submit }}
           FASTLANE_SKIP_UPDATE_CHECK: 1
+          FASTLANE_XCODEBUILD_SETTINGS_TIMEOUT: 120
+          FASTLANE_XCODEBUILD_SETTINGS_RETRIES: 5
 
   android:
     if: github.repository_owner == 'Fefe-Kurylen' && github.event.inputs.android == 'true'
