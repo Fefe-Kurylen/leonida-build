@@ -49,6 +49,11 @@ jobs:
           token: ${{ secrets.LAMSA_TOKEN || secrets.LEONIDA_TOKEN }}
           persist-credentials: false
 
+      - name: Choisir la voie (beta / release) depuis ci-lane.txt
+        if: github.event.inputs.lane == ''
+        run: |
+          if [ -f ci-lane.txt ]; then echo "LANE=$(tr -d '[:space:]' < ci-lane.txt)" >> "$GITHUB_ENV"; fi
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
