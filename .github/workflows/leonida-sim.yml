@@ -1,0 +1,66 @@
+# Autotest de Leonida dans le simulateur iPhone : vérifie que les appels au module d'achats reviennent bien.
+# Le code source reste privé ; seuls les résultats du test apparaissent dans le journal.
+name: Leonida autotest simulateur
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["sim-trigger.txt"]
+
+concurrency:
+  group: leonida-sim
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  sim:
+    if: github.repository_owner == 'Fefe-Kurylen'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Fefe-Kurylen/Leonida
+          token: ${{ secrets.LEONIDA_TOKEN }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Construire l'appli (mode autotest)
+        env:
+          LEONIDA_SELFTEST: "1"
+        run: |
+          npm ci --no-audit --no-fund --silent
+          python3 src/build.py > /dev/null
+          npx cap sync ios > /dev/null
+
+      - name: Choisir le Xcode le plus récent
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
+          if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
+          xcodebuild -version
+
+      - name: Compiler pour le simulateur
+        working-directory: ios/App
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin)["devices"];print(next(x["udid"] for k,v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
+          echo "UDID=$UDID" >> $GITHUB_ENV
+          xcodebuild -project App.xcodeproj -scheme App -configuration Debug -destination "id=$UDID" -derivedDataPath build CODE_SIGNING_ALLOWED=NO build -quiet 2>&1 | tail -20
+
+      - name: Lancer et lire l'autotest
+        working-directory: ios/App
+        run: |
+          xcrun simctl boot $UDID || true
+          xcrun simctl bootstatus $UDID -b
+          APP=$(ls -d build/Build/Products/Debug-iphonesimulator/*.app | head -1)
+          xcrun simctl install $UDID "$APP"
+          BID=$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$APP/Info.plist")
+          xcrun simctl spawn $UDID log stream --level debug --style compact --predicate 'eventMessage CONTAINS "SELFTEST" OR eventMessage CONTAINS "LEONIDASTORE" OR eventMessage CONTAINS[c] "plugin"' > os.log 2>&1 &
+          (xcrun simctl launch --console-pty $UDID "$BID" > console.log 2>&1 &)
+          for i in $(seq 1 30); do sleep 5; grep -q "SELFTEST DONE" console.log os.log && break; done
+          echo "===== CONSOLE ====="; grep -E "SELFTEST|LEONIDASTORE|rror|⚡" console.log | head -80
+          echo "===== SYSTEM LOG ====="; grep -E "SELFTEST|LEONIDASTORE|lugin" os.log | head -60
