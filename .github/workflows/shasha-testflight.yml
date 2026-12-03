@@ -31,7 +31,7 @@ jobs:
     if: github.repository_owner == 'Fefe-Kurylen'
     runs-on: macos-15
     env:
-      LANE: ${{ github.event.inputs.lane || 'beta' }}
+      LANE: ${{ github.event.inputs.lane || (contains(github.event.head_commit.message, '[release]') && 'release' || 'beta') }}
     steps:
       - name: Récupérer le code privé de Shasha
         uses: actions/checkout@v4
