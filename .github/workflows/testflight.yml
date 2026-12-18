@@ -29,7 +29,7 @@ permissions:
 jobs:
   ios:
     if: github.repository_owner == 'Fefe-Kurylen'
-    runs-on: macos-15
+    runs-on: macos-15-intel  # Mac Intel : les Mac ARM de GitHub sont saturés (déc. 2026)
     env:
       # push : « [release] » dans le message de commit = version App Store (fiche + captures), sinon version test TestFlight
       LANE: ${{ github.event.inputs.lane || (contains(github.event.head_commit.message, '[release]') && 'release') || (contains(github.event.head_commit.message, '[setup]') && 'setup') || 'beta' }}
