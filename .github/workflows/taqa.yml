@@ -1,0 +1,193 @@
+# Compile Taqa — dans leonida-build pour réutiliser les mêmes clés Apple que Leonida.
+# Compile Taqa (iPhone + Android) et l'envoie chez Apple et Google.
+# Le code source reste dans le dépôt privé Fefe-Kurylen/Taqa : il est récupéré uniquement le temps de la compilation.
+# Aucun fichier n'est publié (pas d'artefacts) ; les clés sont des secrets masqués dans les journaux.
+name: Taqa
+
+on:
+  workflow_dispatch:
+    inputs:
+      lane:
+        description: "Action"
+        type: choice
+        options: [beta, release]
+        default: beta
+      submit:
+        description: "Soumettre à Apple (avec « release »)"
+        type: boolean
+        default: false
+      android:
+        description: "Envoyer aussi sur Google Play"
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths: ["taqa-trigger.txt"]
+
+concurrency:
+  group: taqa-testflight
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    if: github.repository_owner == 'Fefe-Kurylen'
+    runs-on: macos-15
+    env:
+      LANE: ${{ github.event.inputs.lane || 'beta' }}
+    steps:
+      - name: Récupérer le code privé de Taqa
+        uses: actions/checkout@v4
+        with:
+          repository: Fefe-Kurylen/Taqa
+          token: ${{ secrets.TAQA_TOKEN || secrets.LAMSA_TOKEN || secrets.LEONIDA_TOKEN }}
+          persist-credentials: false
+
+      - name: Choisir la voie (beta / release) depuis ci-lane.txt
+        if: github.event.inputs.lane == ''
+        run: |
+          if [ -f ci-lane.txt ]; then echo "LANE=$(tr -d '[:space:]' < ci-lane.txt)" >> "$GITHUB_ENV"; fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Vérifier la clé Apple (identifiant et contenu)
+        env:
+          KID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISS: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          KEY: ${{ secrets.APP_STORE_CONNECT_KEY_CONTENT }}
+        run: |
+          node -e '
+          const crypto=require("crypto");
+          let key=(process.env.KEY||"").trim();
+          if(!key.includes("BEGIN PRIVATE KEY")){try{const d=Buffer.from(key,"base64").toString();if(d.includes("BEGIN PRIVATE KEY"))key=d}catch(e){}}
+          console.log("Contenu de la clé .p8 reconnu :", key.includes("BEGIN PRIVATE KEY")?"oui":"NON");
+          const raw=(process.env.KID||"").trim(), m=raw.match(/[A-Z0-9]{10}/);
+          console.log("Identifiant de clé au bon format (10 caractères) :", /^[A-Z0-9]{10}$/.test(raw)?"oui":"non, je le déduis");
+          const cands=[...new Set([m&&m[0],"G48U8R4FJ7","R3CB57DAX3"].filter(Boolean))];
+          const b=o=>Buffer.from(JSON.stringify(o)).toString("base64url");
+          (async()=>{for(const kid of cands){try{
+            const h=b({alg:"ES256",kid,typ:"JWT"}),p=b({iss:process.env.ISS,iat:Math.floor(Date.now()/1000),exp:Math.floor(Date.now()/1000)+600,aud:"appstoreconnect-v1"});
+            const sig=crypto.sign("sha256",Buffer.from(h+"."+p),{key,dsaEncoding:"ieee-p1363"}).toString("base64url");
+            const r=await fetch("https://api.appstoreconnect.apple.com/v1/apps?limit=1",{headers:{Authorization:"Bearer "+h+"."+p+"."+sig}});
+            console.log("Essai identifiant",kid,"→",r.status);
+            if(r.ok){require("fs").appendFileSync(process.env.GITHUB_ENV,"ASC_KEY_ID="+kid+"\n");return}
+          }catch(e){console.log("Essai",kid,"→ erreur",e.message.slice(0,80))}}
+          console.log("❌ Aucune clé Apple ne fonctionne : le secret APP_STORE_CONNECT_KEY_CONTENT ne contient pas la bonne clé .p8");process.exit(1)})()'
+
+
+      - name: Déclarer l'identifiant com.kurylen.taqa chez Apple (si absent)
+        env:
+          ISS: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          KEY: ${{ secrets.APP_STORE_CONNECT_KEY_CONTENT }}
+        run: |
+          node -e '
+          const crypto=require("crypto");let key=(process.env.KEY||"").trim();
+          if(!key.includes("BEGIN PRIVATE KEY"))key=Buffer.from(key,"base64").toString();
+          const b=o=>Buffer.from(JSON.stringify(o)).toString("base64url");
+          const h=b({alg:"ES256",kid:process.env.ASC_KEY_ID,typ:"JWT"}),p=b({iss:process.env.ISS,iat:Math.floor(Date.now()/1000),exp:Math.floor(Date.now()/1000)+600,aud:"appstoreconnect-v1"});
+          const tok=h+"."+p+"."+crypto.sign("sha256",Buffer.from(h+"."+p),{key,dsaEncoding:"ieee-p1363"}).toString("base64url");
+          const H={Authorization:"Bearer "+tok,"Content-Type":"application/json"};
+          (async()=>{
+            const l=await (await fetch("https://api.appstoreconnect.apple.com/v1/bundleIds?filter[identifier]=com.kurylen.taqa",{headers:H})).json();
+            if((l.data||[]).some(x=>x.attributes.identifier==="com.kurylen.taqa")){console.log("Identifiant déjà déclaré");}
+            else{const r=await fetch("https://api.appstoreconnect.apple.com/v1/bundleIds",{method:"POST",headers:H,body:JSON.stringify({data:{type:"bundleIds",attributes:{identifier:"com.kurylen.taqa",name:"Taqa",platform:"IOS"}}})});console.log("Déclaration identifiant →",r.status,(await r.text()).slice(0,200));}
+            const a=await (await fetch("https://api.appstoreconnect.apple.com/v1/apps?filter[bundleId]=com.kurylen.taqa",{headers:H})).json();
+            if(!(a.data||[]).length){console.log("❌ La fiche Taqa n existe pas encore dans App Store Connect (Mes apps › +). Elle est nécessaire pour TestFlight.");process.exit(1)}
+            console.log("✅ Fiche App Store Connect trouvée :",a.data[0].id);
+          })()'
+
+      - name: Construire l'appli et la copier dans le projet iPhone
+        run: |
+          npm ci --no-audit --no-fund --silent
+          npm test
+          npm run build
+          npx cap sync ios > /dev/null
+
+      - name: Choisir le Xcode le plus récent
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app 2>/dev/null | grep -vi beta | sort -V | tail -1)
+          if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
+          xcodebuild -version
+
+      - name: Installer fastlane
+        working-directory: ios/App
+        run: |
+          gem install bundler --silent
+          bundle install --quiet
+
+      - name: Vider le cache Swift Package Manager (évite « already exists in file system »)
+        run: |
+          rm -rf ~/Library/Caches/org.swift.swiftpm ~/Library/Developer/Xcode/DerivedData/* || true
+          cd ios/App && for i in 1 2 3; do xcodebuild -resolvePackageDependencies -project App.xcodeproj -scheme App && break; sleep 10; done
+
+      - name: TestFlight / App Store
+        working-directory: ios/App
+        run: |
+          export BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 100))
+          bundle exec fastlane ios ${{ env.LANE }}
+        env:
+          CI: true
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APP_STORE_CONNECT_KEY_ID: ${{ env.ASC_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY_CONTENT: ${{ secrets.APP_STORE_CONNECT_KEY_CONTENT }}
+          SUBMIT: ${{ github.event.inputs.submit }}
+          FASTLANE_SKIP_UPDATE_CHECK: 1
+          FASTLANE_XCODEBUILD_SETTINGS_TIMEOUT: 120
+          FASTLANE_XCODEBUILD_SETTINGS_RETRIES: 5
+
+  android:
+    if: github.repository_owner == 'Fefe-Kurylen' && github.event.inputs.android == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le code privé de Taqa
+        uses: actions/checkout@v4
+        with:
+          repository: Fefe-Kurylen/Taqa
+          token: ${{ secrets.TAQA_TOKEN || secrets.LAMSA_TOKEN || secrets.LEONIDA_TOKEN }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Construire l'appli et la copier dans le projet Android
+        run: |
+          npm ci --no-audit --no-fund --silent
+          npm test
+          npm run build
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > "$RUNNER_TEMP/taqa.keystore"
+          npx cap sync android > /dev/null
+
+      - name: Compiler le paquet Google Play (.aab signé)
+        working-directory: android
+        run: |
+          export BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 100))
+          chmod +x gradlew
+          ./gradlew bundleRelease --no-daemon -q
+        env:
+          ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/taqa.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+
+      - name: Envoyer sur Google Play (test interne)
+        if: env.PLAY_JSON != ''
+        uses: r0adkll/upload-google-play@v1
+        env:
+          PLAY_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: com.kurylen.taqa
+          releaseFiles: android/app/build/outputs/bundle/release/app-release.aab
+          track: ${{ github.event.inputs.lane == 'release' && 'production' || 'internal' }}
+          status: completed
