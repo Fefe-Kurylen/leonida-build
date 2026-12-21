@@ -17,3 +17,9 @@ Lancer : **Actions › Shasha TestFlight › Run workflow**, ou modifier `trigge
 Même circuit pour **Mizan** (gestion de budget, éditeur Kurylen) : le code privé `Fefe-Kurylen/Mizan` est récupéré le temps de la compilation (secret `MIZAN_TOKEN`, ou le jeton Lamsa/Leonida si le dépôt Mizan y est ajouté), puis l'appli part sur TestFlight.
 
 Lancer : **Actions › Mizan › Run workflow**, ou modifier `mizan-trigger.txt`.
+
+## Ribh
+
+Même circuit pour **Ribh** (bonnes affaires à revendre, éditeur Kurylen) : le code privé `Fefe-Kurylen/Ribh` est récupéré le temps de la compilation (secret `RIBH_TOKEN`, ou le jeton Lamsa/Leonida si le dépôt Ribh y est ajouté), puis l'appli part sur TestFlight (et Google Play en option). Adresse du serveur : secret `RIBH_API_URL`.
+
+Lancer : **Actions › Ribh › Run workflow**, ou modifier `ribh-trigger.txt`.
