@@ -1,0 +1,23 @@
+# Statistiques Leonida : lit l'API App Store Connect et affiche le résultat chiffré (illisible sans la clé privée).
+name: Leonida statistiques
+on:
+  push:
+    branches: [main]
+    paths: ["stats-trigger.txt"]
+permissions:
+  contents: read
+jobs:
+  stats:
+    if: github.repository_owner == 'Fefe-Kurylen'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Lire les statistiques
+        env:
+          KID: R3CB57DAX3
+          ISS: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          KEY: ${{ secrets.APP_STORE_CONNECT_KEY_CONTENT }}
+        run: node scripts/leonida-stats.js
